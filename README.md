@@ -71,6 +71,8 @@ Calgary-Flood-Prediction/
 ├── outputs/
 │   ├── figures/                      ← Figures from notebooks 03 and 05
 │   └── tables/                       ← Results from notebooks 04 and 05 as CSV
+├── teaching/
+│   └── gp_intuition/                 ← "How a Gaussian process learns" figure + script (toy data)
 └── ridge_model_notes.md              ← Notes on metrics and the Ridge model
 ```
 
