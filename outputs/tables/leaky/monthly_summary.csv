@@ -1,0 +1,4 @@
+river,ridge_no_flow_features_NSE,ridge_no_flow_features_KGE,persistence_NSE,ridge_one_step_leaky_NSE,gp_monthly_NSE
+Bow,0.773,0.756,0.264,0.988,0.565
+Oldman,0.328,0.426,0.256,0.984,0.068
+Athabasca,0.691,0.659,0.48,0.977,0.712
