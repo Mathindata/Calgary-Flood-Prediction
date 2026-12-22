@@ -1,5 +1,7 @@
 # Ridge Regression — Model Notes
 
+> **Updated December 2026.** The first version of these notes described results that came from target leakage (some flow features contained the month being predicted). The numbers below are from the rerun after the fix, and conclusions that rested on the old scores were removed. See the README and `teaching/data_leakage/`.
+
 ## Performance metrics
 
 ### NSE — Nash-Sutcliffe Efficiency
@@ -15,7 +17,7 @@ variance after fitting the model.
 | Value | Meaning |
 |---|---|
 | 1.0 | Perfect prediction |
-| 0.0 | Model equals the climatological mean — no skill |
+| 0.0 | Model equals the mean of the test period |
 | < 0 | The mean is literally a better predictor than the model |
 
 **Sensitivity:** NSE is dominated by high-flow months. A single badly
@@ -46,24 +48,23 @@ This is its main advantage over NSE — when KGE is low you know *why*.
 
 | Component | Value | Diagnosis |
 |---|---|---|
-| r | 0.845 | Timing is the weakest link — melt onset varies 3–5 weeks/year |
-| β | 1.052 | 5% volume overestimate — negligible |
-| γ | 0.842 | Predictions too smooth — model averages out RoS spikes |
+| r | 0.801 | Timing is the weakest link |
+| β | 1.063 | 6% volume overestimate |
+| γ | 0.829 | Predictions too smooth — peaks are averaged out |
 
-The γ = 0.842 gap is the remaining structural limitation of a linear model
-on a rainfall-dominated basin. Ridge cannot produce sharper peaks without
-either (a) daily-resolution sequence inputs (LSTM handles this), or (b)
-explicit peak-event features with higher temporal resolution than weekly
-met aggregates.
+The low γ means the model misses peaks. Daily inputs, or features that describe
+peak events, are the natural next things to try.
 
 ### Skill score
 
 ```
-Skill = 1 − RMSE_model / RMSE_climatology
+Skill = 1 − RMSE_model / RMSE_mean
 ```
 
-The most conservative metric. It measures added value over the simplest
-possible baseline — always predicting the long-term monthly/weekly mean.
+It uses the same reference as NSE, one constant mean, but compares RMSE instead
+of variance: Skill = 1 − √(1 − NSE). It is **not** a comparison with the usual flow
+for each calendar month. On a seasonal river that baseline is much harder to
+beat, and it has to be checked separately (README, results table).
 
 | Value | Meaning |
 |---|---|
@@ -72,33 +73,28 @@ possible baseline — always predicting the long-term monthly/weekly mean.
 | < 0 | The mean beats the model |
 
 **Why Skill is lower than NSE for the same predictions:** NSE uses
-variance as its denominator; Skill uses RMSE. They measure different
-things. A model can have NSE = 0.90 and Skill = 0.65 simultaneously
-— both are correct, they are not contradictory.
+variance; Skill uses RMSE, its square root. NSE = 0.90 always gives
+Skill = 0.68. They carry the same information on different scales.
 
 ### Current results
 
-**Monthly — all rivers (near-ceiling for a linear model):**
+**Monthly (last 15 years, expanding window):**
 
-| River | NSE | KGE | Skill |
-|---|---|---|---|
-| Bow | 0.988 | 0.973 | 0.892 |
-| Oldman | 0.984 | 0.924 | 0.873 |
-| Athabasca | 0.977 | 0.921 | 0.848 |
+| River | NSE | KGE | Skill | Calendar-month average (NSE) |
+|---|---|---|---|---|
+| Bow | 0.790 | 0.861 | 0.542 | 0.724 |
+| Oldman | 0.774 | 0.718 | 0.525 | 0.154 |
+| Athabasca | 0.805 | 0.845 | 0.558 | 0.758 |
 
 **Weekly — seasonal sub-models:**
 
 | River | NSE | KGE | Skill |
 |---|---|---|---|
-| Bow | 0.899 | 0.927 | 0.682 |
-| Oldman | 0.714 | 0.773 | 0.465 |
-| Athabasca | 0.901 | 0.932 | 0.685 |
+| Bow | 0.794 | 0.863 | 0.546 |
+| Oldman | 0.639 | 0.730 | 0.400 |
+| Athabasca | 0.835 | 0.890 | 0.594 |
 
-Oldman weekly is the remaining gap. The melt-season (Apr–Jun) NSE = 0.620
-drags the aggregate down. Baseflow (NSE=0.929) and rain (NSE=0.823) are
-well-modelled. The melt-season problem is fundamentally a timing + dispersion
-issue that a linear weekly model cannot fully solve — this is where the
-LSTM (daily sequence input, 90-day window) is expected to outperform Ridge.
+Oldman weekly by season: melt (Apr–Jun) 0.537, rain (Jul–Sep) 0.730, baseflow 0.755.
 
 ---
 
@@ -113,15 +109,16 @@ Q_log_roll3_std,  roll6_std,  roll12_std
 Q_anomaly, Q_std_anomaly
 ```
 
-**Why:** Monthly streamflow is strongly autocorrelated (r ≈ 0.85–0.90
-with lag-1). The basin has hydrological memory — snowpack releases
-gradually, groundwater drains slowly. Lag-1 alone explains ~70–80% of
-monthly variance. These features are by far the most important for Ridge,
-explaining why it outperforms more complex models that use shorter
-training windows.
+All of these end one step **before** the month being predicted (`shift(1)` before
+the rolling window).
 
-**Importance rank:** #1 overall. `Q_log_lag1` is the single strongest
-predictor in every fold of every river.
+**Why:** The basin has memory: snowpack is released gradually and groundwater
+drains slowly. Last month's flow correlates with this month's (r = 0.77 for the
+Bow before 2005, log flow).
+
+**Importance:** after the fix, `Q_log_lag1` is the strongest input for the Bow and
+the Oldman. For the Athabasca the seasonal terms come first
+(`outputs/figures/ridge_permutation_importance.png`).
 
 ### 2. Meteorological features (lag-1 and lag-2)
 
@@ -168,9 +165,8 @@ average during the prior month.
 tells the model how far into the melt season the basin is. An April with
 DD0_cumul = 400 has already melted much more snow than one with DD0_cumul = 150.
 
-**Importance rank:** DD0_cumul, snow_depth_end, and melt_proxy_sum are
-consistently in the top 10 features for spring–summer months. For
-Oct–Mar (baseflow season) they are near-zero and the lag features dominate.
+**Importance:** after the fix, the weather features come well behind last month's
+flow and the seasonal terms in the monthly model.
 
 ### 3. Melt-timing features (weekly only)
 
@@ -179,7 +175,7 @@ Added to fix the melt-season timing problem revealed by KGE decomposition:
 ```
 days_since_melt_onset   ← days since first 3-consecutive-day warm streak
                            (Tmean > 2°C). Pre-onset = -1.
-melt_frac_elapsed       ← DD0_cumul / peak_annual_DD0. Season progress 0→1.
+melt_frac_elapsed       ← DD0_cumul / typical annual DD0 of earlier years.
 rain_during_melt_mm     ← weekly mm of rain where Tmean>2°C AND snow>10cm.
                            Direct rain-on-snow intensity proxy.
 ```
@@ -187,14 +183,9 @@ rain_during_melt_mm     ← weekly mm of rain where Tmean>2°C AND snow>10cm.
 **Why `rain_during_melt_mm` is different from `RoS_days`:**
 `RoS_days` counts *occurrences* — a 1 mm rain event and a 40 mm rain event
 both count as 1. `rain_during_melt_mm` captures *intensity* — the 40 mm
-event generates 40× more runoff. The γ = 0.842 underdispersion is partly
-caused by this distinction: the model knew rain fell but not how much,
-so it predicted a moderate response every time.
+event brings 40 times more water.
 
-**Observed improvement:** melt-season NSE 0.616 → 0.620 with these features.
-The marginal gain is small because the fundamental problem (weekly temporal
-resolution cannot resolve sub-week RoS event dynamics) requires daily inputs
-— which the LSTM receives via its 90-day sequence encoder.
+The effect of these features has not been measured again since the fix.
 
 ### 4. Explicit interaction terms
 
@@ -255,10 +246,8 @@ in negative phase is associated with above-normal snowpack in the Canadian
 Rockies. ENSO (NINO3/4) affects Alberta winter precipitation with 1–3
 month lag. These indices provide predictability beyond the met station record.
 
-**Importance:** Generally lower than met features for monthly prediction
-(climate indices explain 5–15% of variance vs 70–80% for lag-1 flow).
-Their contribution grows at longer lead times where met features lose
-predictive power.
+**Importance:** small in the monthly model
+(`outputs/figures/ridge_permutation_importance.png`).
 
 ### 6. Temporal encoding
 
@@ -285,7 +274,7 @@ position alone.
 
 ---
 
-## Why Ridge works well on this data
+## Why a linear model is a reasonable choice here
 
 ### 1. Monthly averaging removes the hard nonlinearities
 
@@ -317,17 +306,11 @@ extremely stable with large n — it does not overfit, produces a
 closed-form solution in milliseconds, and its predictions are fully
 interpretable (each feature has a single coefficient).
 
-The LSTM and Transformer use only post-1950 data (where daily met exists)
-and train on smaller per-fold windows. This is the primary reason Ridge
-outperforms them on NSE despite being a simpler model.
+### 4. Flow has memory
 
-### 4. Autocorrelation is the dominant signal, and Ridge handles it perfectly
-
-Alberta rivers have strong monthly persistence: r(lag-1) ≈ 0.85–0.90.
-Ridge fits a coefficient to `Q_log_lag1` and this single feature carries
-most of the predictive power. A regularised linear model is the optimal
-estimator for this type of persistent time series — it is analytically
-equivalent to an AR(1) model on the residuals.
+A linear model can use last month's flow directly. How much this helps differs by
+river: without any flow features the NSE drops from 0.790 to 0.753 on the Bow,
+from 0.774 to 0.323 on the Oldman, and from 0.805 to 0.686 on the Athabasca.
 
 ### 5. ElasticNetCV provides automatic feature selection
 
@@ -339,26 +322,9 @@ Ridge from retaining near-zero coefficients on noisy columns.
 
 ---
 
-## Why the melt-timing features did not help much (+0.004 NSE)
+## Open question: weekly resolution
 
-The three new features (`days_since_melt_onset`, `melt_frac_elapsed`,
-`rain_during_melt_mm`) are physically correct but they cannot fix the
-fundamental constraint: **weekly temporal resolution cannot resolve
-sub-week rain-on-snow dynamics.**
-
-A major RoS event lasts 1–3 days. Its full flow response (onset → peak →
-recession) plays out over 4–10 days. Both the event and the response fit
-entirely within one calendar week. A weekly model sees "this week had X mm
-of rain on snow" but cannot see whether it happened on Monday (7 days to
-respond) or Saturday (2 days to respond). The resulting flow prediction is
-always the average of these possibilities — which is the definition of
-underdispersion (γ < 1).
-
-**The correct solution:** The LSTM receives a 90-day window of *daily*
-met and flow data before each prediction. It can learn "rain fell 5 days
-ago → flow peaks in 3 more days" directly from the temporal pattern in
-the sequence. This is the structural advantage of the sequence model over
-any feature-engineered weekly Ridge, regardless of how good the features are.
-
-Expect the LSTM melt-season NSE for Oldman to reach 0.70–0.80 where
-Ridge plateaus at ~0.62, purely from the higher temporal resolution.
+A rain-on-snow event lasts one to three days, and its flow response fits inside a
+week or two. Weekly inputs cannot say on which day the rain fell, which may
+explain part of the missing peaks. The LSTM and Transformer in notebook 04 read
+90 days of daily data and could test this idea. They have not been evaluated yet.
